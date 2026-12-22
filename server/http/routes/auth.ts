@@ -9,15 +9,17 @@
 //   POST /api/auth/logout    ends the session (CSRF required); returns the IdP end-session URL if any
 import type { ModuleApi } from '../app.ts';
 import { HttpResponse } from '../app.ts';
-import { AppError } from '../../util.ts';
+import { AppError, now } from '../../util.ts';
+import { one } from '../../db/db.ts';
 import { OidcClient, OidcError, pkcePair, randomToken } from '../../services/oidc.ts';
 import { authEvent, authenticateCookie, clearSessionCookie, cookie, createWebSession, csrfFor, mapIdentity, OIDC_COOKIE, parseCookies, revokeSession,
   safeReturnTo, saveLoginState, sessionFromCookie, takeLoginState, LOGIN_STATE_MINUTES } from '../../services/web-sessions.ts';
 import { errorFields } from '../../log.ts';
+import { amrIsMultiFactor, completeSecondStep, secondStepState, totp } from '../../services/second-step.ts';
 
 const clients = new WeakMap<object, OidcClient>();
 
-export function register({ db, route, config: cfg, logger }: ModuleApi): void {
+export function register({ db, route, ident, config: cfg, logger }: ModuleApi): void {
   const oidc = (): OidcClient => {
     if (!cfg.oidc) throw new AppError(404, 'sso_not_configured', 'Single sign-on is not configured in this deployment');
     let c = clients.get(cfg);
@@ -70,8 +72,11 @@ export function register({ db, route, config: cfg, logger }: ModuleApi): void {
     try { user = mapIdentity(db, claims); } catch (e) {
       return new HttpResponse(302, { location: loginError((e as AppError).code ?? 'refused'), 'set-cookie': clear });
     }
-    const s = createWebSession(db, cfg, { userId: user.userId, issuer: claims.iss, subject: claims.sub });
-    authEvent(db, { type: 'sso_login', actor: user.userId, userId: user.userId, issuer: claims.iss, subject: claims.sub, details: { linkId: user.linkId } });
+    // The provider's own multi-factor sign-in meets the second step (ADR 0131); otherwise the
+    // person still enters an authenticator code before DenyFix data opens.
+    const mfa = amrIsMultiFactor(claims.amr);
+    const s = createWebSession(db, cfg, { userId: user.userId, issuer: claims.iss, subject: claims.sub, secondFactor: mfa ? `idp:${(claims.amr as string[]).join('+')}` : null });
+    authEvent(db, { type: 'sso_login', actor: user.userId, userId: user.userId, issuer: claims.iss, subject: claims.sub, details: { linkId: user.linkId, multiFactor: mfa } });
     return new HttpResponse(302, { location: txState.returnTo, 'set-cookie': [clear, s.cookie] });
   });
 
@@ -88,5 +93,21 @@ export function register({ db, route, config: cfg, logger }: ModuleApi): void {
     authEvent(db, { type: 'logout', actor: id.userId, userId: id.userId });
     const endSessionUrl = cfg.oidc ? await oidc().endSessionUrl() : null;
     return new HttpResponse(200, { 'set-cookie': clearSessionCookie(cfg) }, { ok: true, endSessionUrl });
+  });
+
+  // ---- second sign-in step (DenyFix 1.7, ADR 0131)
+  route('GET', '/api/auth/second-step', (ctx) => { const id = ident(ctx); return secondStepState(db, id.userId, id.secondFactor); });
+  route('POST', '/api/auth/second-step', (ctx) => {
+    const id = ident(ctx); // a cookie session also passes CSRF and origin checks here
+    if (id.apiKey) throw new AppError(400, 'not_a_person', 'API keys do not take a second sign-in step');
+    return completeSecondStep(db, cfg, ctx.req, id.userId, ctx.body?.code);
+  });
+  // Synthetic demo only: shows the current code of the invented authenticator of the signed-in
+  // synthetic user, so a reviewer can pass the step without a phone. Absent in every other environment.
+  if (cfg.synthetic) route('GET', '/api/dev/second-step-code', (ctx) => {
+    const id = ident(ctx);
+    const t = one<{ secret_b32: string }>(db, 'SELECT secret_b32 FROM user_totp WHERE user_id=? AND synthetic=1', id.userId);
+    if (!t) throw new AppError(404, 'not_found', 'No invented authenticator for this person');
+    return { code: totp(t.secret_b32, now().getTime()), note: 'Invented demo authenticator. Real people use their own authenticator app or company login.' };
   });
 }

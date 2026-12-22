@@ -108,20 +108,20 @@ function refuse(code: string): never {
 
 // ---------------------------------------------------------------- sessions
 
-export function createWebSession(db: Db, cfg: Config, s: { userId: string; issuer: string; subject: string }): { token: string; csrf: string; cookie: string } {
+export function createWebSession(db: Db, cfg: Config, s: { userId: string; issuer: string; subject: string; secondFactor?: string | null }): { token: string; csrf: string; cookie: string } {
   const token = randomToken(32);
   const t = now().getTime();
   const expires = new Date(t + cfg.session.ttlHours * 3600_000).toISOString();
   const idle = new Date(Math.min(t + cfg.session.idleMinutes * 60_000, t + cfg.session.ttlHours * 3600_000)).toISOString();
-  run(db, 'INSERT INTO web_sessions (session_hmac, user_id, issuer, subject, created_at, last_seen_at, idle_expires_at, expires_at) VALUES (?,?,?,?,?,?,?,?)',
-    hmac(cfg.session.secret, token), s.userId, s.issuer, s.subject, nowIso(), nowIso(), idle, expires);
+  run(db, 'INSERT INTO web_sessions (session_hmac, user_id, issuer, subject, created_at, last_seen_at, idle_expires_at, expires_at, second_factor) VALUES (?,?,?,?,?,?,?,?,?)',
+    hmac(cfg.session.secret, token), s.userId, s.issuer, s.subject, nowIso(), nowIso(), idle, expires, s.secondFactor ?? null);
   return { token, csrf: csrfFor(cfg, token), cookie: cookie(cfg.session.cookieName, token, { secure: cfg.session.secureCookie, maxAgeSec: cfg.session.ttlHours * 3600 }) };
 }
 
 export const csrfFor = (cfg: Config, token: string) => hmac(cfg.session.secret, `csrf:${token}`);
 export const clearSessionCookie = (cfg: Config) => cookie(cfg.session.cookieName, '', { secure: cfg.session.secureCookie, maxAgeSec: 0 });
 
-interface SessionRow { session_hmac: string; user_id: string; display_name: string; last_seen_at: string; idle_expires_at: string; expires_at: string; revoked_at: string | null }
+interface SessionRow { session_hmac: string; user_id: string; display_name: string; last_seen_at: string; idle_expires_at: string; expires_at: string; revoked_at: string | null; second_factor: string | null }
 
 /** The session behind the request's cookie, or null. Enforces idle and absolute expiry and extends idle. */
 export function sessionFromCookie(db: Db, cfg: Config, req: IncomingMessage): { row: SessionRow; token: string } | null {
@@ -162,7 +162,7 @@ export function authenticateCookie(db: Db, cfg: Config, req: IncomingMessage): I
     if (!sent || !safeEqual(sent, csrfFor(cfg, s.token))) throw new AppError(403, 'csrf_failed', 'Missing or invalid CSRF token');
     if (!originAllowed(cfg, req)) throw new AppError(403, 'origin_refused', 'Request origin is not allowed');
   }
-  return { userId: s.row.user_id, displayName: s.row.display_name };
+  return { userId: s.row.user_id, displayName: s.row.display_name, secondFactor: s.row.second_factor };
 }
 
 export function revokeSession(db: Db, cfg: Config, token: string, reason: string): string | null {

@@ -4,6 +4,10 @@ An evidence-backed payer follow-up workspace for US medical AR (accounts receiva
 
 This is not production software. Every account, payer, amount, transcript and file is synthetic. It holds no PHI. Live integrations are off by default: Stedi, Availity, Optum, Twilio, Slack and Postmark have real adapters (ADR 0100) that refuse with `LiveExecutionDisabled` until a mode, keys and a recorded authorization are present, and production also needs the PHI gate; the rest are typed adapters that always refuse. Keys and modes can be entered in the app on **Integrations > Connect providers** (ADR 0110; secrets sealed at rest, environment variables still win), with a "Test sandbox" button per provider. Setup: [docs/INTEGRATIONS_SETUP.md](docs/INTEGRATIONS_SETUP.md). Every rule, routing map, playbook and attribution method is a draft that needs business sign-off.
 
+## DenyFix for Oryx
+
+Phase 1 of DenyFix (dental contract-fee and payment check for Oryx practices and RevGen) runs in this app at `#/denyfix`. See [docs/DENYFIX.md](docs/DENYFIX.md) and [ADR 0130](docs/adr/0130-denyfix-phase1.md).
+
 ## Run it
 
 Requires Node 22.18 or newer.

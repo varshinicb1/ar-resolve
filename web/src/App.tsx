@@ -15,11 +15,12 @@ import { Integrations } from './pages/Integrations.tsx';
 import { ConnectProviders } from './pages/ConnectProviders.tsx';
 import { Access } from './pages/Access.tsx';
 import { DataGovernance } from './pages/DataGovernance.tsx';
+import { DenyFix } from './denyfix/DenyFix.tsx';
 
 export interface ScopeOption { tenantId: string; tenantName: string; clientId: string; clientName: string; roles: string[] }
 export interface Me { userId: string; displayName: string; scopes: ScopeOption[]; environment: string; liveActions: string }
 
-function useHashRoute() {
+export function useHashRoute() {
   const [hash, setHash] = useState(() => location.hash.slice(1) || '/queue');
   useEffect(() => {
     const on = () => setHash(location.hash.slice(1) || '/queue');
@@ -61,8 +62,13 @@ function Login({ onDone }: { onDone: () => void }) {
   );
 }
 
+/** DenyFix for Oryx lives under #/denyfix with its own look (ADR 0130); everything else is AR Resolve. */
 export function App() {
   const route = useHashRoute();
+  return route.startsWith('/denyfix') ? <DenyFix route={route} /> : <ArResolve route={route} />;
+}
+
+function ArResolve({ route }: { route: string }) {
   const [me, setMe] = useState<Me | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [scopeKey, setScopeKey] = useState(`${session.tenantId}/${session.clientId}`);
@@ -106,6 +112,7 @@ export function App() {
     ['operations', 'Operations', counts.receipt_uncertain || null],
     ['knowledge', 'Knowledge', null],
     ['data-governance', 'Data governance', null],
+    ['denyfix', 'DenyFix for Oryx', null],
     ...(roles.includes('supervisor') || roles.includes('admin') ? [['integrations', 'Integrations', null] as [string, string, null], ['connect', 'Connect providers', null] as [string, string, null], ['access', 'API keys', null] as [string, string, null]] : []),
   ];
 

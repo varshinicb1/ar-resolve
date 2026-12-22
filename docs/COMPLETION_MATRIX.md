@@ -258,3 +258,19 @@ Status values: **Implemented** (works and tested on synthetic data), **Mocked** 
 | STR12 | Every fix mutation-tested | Implemented | `npm run stress:mutate` |
 | STR13 | Multi-node or PostgreSQL deployment; load from real customer data and real connectors | Blocked (single-node SQLite only; see ADR 0095 reversal conditions) | ADR 0095 |
 | STR14 | Outbox tick bounded per batch so a slow synchronous connector cannot hold the API event loop | Blocked (known gap; sim connectors are fast and live adapters are disabled) | ADR 0095 "Known gaps" |
+
+## DenyFix for Oryx, phase 1 (ADR 0130)
+
+| Area | Requirement | Status | Evidence |
+| --- | --- | --- | --- |
+| 1.1 | CSV export load: 10,000 lines to the cent, bad rows listed, idempotent | Implemented (synthetic) | tests/denyfix-api.test.ts |
+| 1.2 | Contract fees with dates; fee in force on the treatment date; "fee needed" adds $0 | Implemented (synthetic) | tests/denyfix-api.test.ts, tests/denyfix-rule.test.ts |
+| 1.3 | Short payments against allowed (not only paid); deductible-only not flagged; downcodes typed | Implemented (synthetic) | 200-line known-answer test |
+| 1.4 | Unappealed denials; deadline only from a given rule | Implemented (synthetic) | tests/denyfix-api.test.ts |
+| 1.5 | Work list with proof; right, wrong or unsure with a reason, bound to the evidence hash | Implemented (synthetic) | tests/denyfix-api.test.ts |
+| 1.6 | Found, confirmed, collected as three numbers that open to their claims | Implemented (synthetic) | tests/denyfix-api.test.ts |
+| 1.7 | Practice isolation (server scope and one database per practice); view logging | Implemented (synthetic) | tests/denyfix-api.test.ts |
+| 1.7 | Second login step | Delegated to the identity provider through OIDC (ADR 0090) | — |
+| Privacy | Files with names, birth dates, SSNs, card or bank details refused whole | Implemented | tests/denyfix-api.test.ts |
+| Cloud | Google Cloud, US regions, Cloud SQL per practice | Planned; Blocked on project access and Google's BAA | docs/DENYFIX.md |
+| Oryx | Findings inside Oryx, Oryx login | Blocked: no partner API known | Requirements open questions |

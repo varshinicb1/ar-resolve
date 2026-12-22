@@ -4,7 +4,7 @@ import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type Db, all, one } from '../db/db.ts';
 import { AppError, invalid, notFound } from '../util.ts';
-import { authenticate, createSession, listScopes, requirePerm, resolveScope, type Scope } from '../services/auth.ts';
+import { authenticate, createSession, listScopes, requirePerm, resolveScope, type Identity, type Scope } from '../services/auth.ts';
 import { correctFact, importInventory, investigate, listAccounts, simulateCall } from '../services/workflow.ts';
 import { reviewAction } from '../services/review.ts';
 import { accountView, auditExport } from '../services/views.ts';
@@ -22,6 +22,7 @@ import { authenticateCookie } from '../services/web-sessions.ts';
 import { log as sharedLog, errorFields, type Logger } from '../log.ts';
 import { clientIp, cors, credentialKey, Metrics, RateLimiter, requestIdFor, securityHeaders } from './hardening.ts';
 import { opsRoute } from './ops-endpoints.ts';
+import { DFX_USERS } from '../denyfix/samples.ts';
 
 // Deployment kind from AR_ENV (ADR 0090): synthetic (default) | staging | production.
 export const ENVIRONMENT = deploymentEnv();
@@ -38,12 +39,19 @@ export interface Lifecycle { draining: boolean; inFlight: number }
 const LIFECYCLES = new WeakMap<Server, Lifecycle>();
 export const lifecycleOf = (s: Server): Lifecycle | undefined => LIFECYCLES.get(s);
 const PRINCIPALS = new WeakMap<IncomingMessage, string>();
+// How the caller's session met the second sign-in step, for strongScoped (ADR 0131).
+const FACTORS = new WeakMap<IncomingMessage, string | null>();
 
 // Feature modules register their routes through this surface (see server/http/modules.ts).
 export interface ModuleApi {
   db: Db;
-  route: (method: string, path: string, handler: Handler) => void;
+  /** opts.bodyLimitBytes raises the body limit for one route only (DenyFix uploads, ADR 0130). */
+  route: (method: string, path: string, handler: Handler, opts?: { bodyLimitBytes?: number }) => void;
   scoped: (ctx: Ctx) => Scope;
+  /** Like scoped, and refuses a person whose session has not met the second sign-in step (ADR 0131). */
+  strongScoped: (ctx: Ctx) => Scope;
+  /** The authenticated caller, without scope. */
+  ident: (ctx: Ctx) => Identity;
   header: (ctx: Ctx, k: string) => string | undefined;
   /** Deployment configuration (ADR 0090). */
   config: Config;
@@ -98,11 +106,11 @@ export function createApp(db: Db, opts: { staticDir?: string; config?: Config; l
   const cfg = opts.config ?? loadConfig();
   const logger = opts.logger ?? sharedLog();
   const metrics = opts.metrics ?? new Metrics();
-  const routes: { method: string; path: string; pattern: RegExp; keys: string[]; handler: Handler }[] = [];
-  const route = (method: string, path: string, handler: Handler) => {
+  const routes: { method: string; path: string; pattern: RegExp; keys: string[]; handler: Handler; bodyLimitBytes?: number }[] = [];
+  const route = (method: string, path: string, handler: Handler, opts: { bodyLimitBytes?: number } = {}) => {
     const keys: string[] = [];
     const pattern = new RegExp('^' + path.replace(/:(\w+)/g, (_, k) => { keys.push(k); return '([^/]+)'; }) + '$');
-    routes.push({ method, path, pattern, keys, handler });
+    routes.push({ method, path, pattern, keys, handler, bodyLimitBytes: opts.bodyLimitBytes });
   };
   // Simulator and development-identity routes exist only in the synthetic environment (ADR 0090).
   const simRoute = (method: string, path: string, handler: Handler) => { if (cfg.synthetic) route(method, path, handler); };
@@ -115,6 +123,7 @@ export function createApp(db: Db, opts: { staticDir?: string; config?: Config; l
     else if (token) id = authenticate(db, token);
     else id = authenticateCookie(db, cfg, ctx.req); // SSO browser session + CSRF, ADR 0090
     PRINCIPALS.set(ctx.req, id.userId);
+    FACTORS.set(ctx.req, id.secondFactor ?? null);
     return id;
   };
   const scoped = (ctx: Ctx): Scope => {
@@ -124,11 +133,16 @@ export function createApp(db: Db, opts: { staticDir?: string; config?: Config; l
     recordKeyRequest(db, s, ctx.req.method ?? '', new URL(ctx.req.url ?? '/', 'http://localhost').pathname);
     return s;
   };
+  const strongScoped = (ctx: Ctx): Scope => {
+    const s = scoped(ctx);
+    if (!s.serviceKeyId && !FACTORS.get(ctx.req)) throw new AppError(401, 'second_step_required', 'Finish the second sign-in step first');
+    return s;
+  };
   const header = (ctx: Ctx, k: string) => { const v = ctx.req.headers[k]; return Array.isArray(v) ? v[0] : v; };
 
   // ---- public / development identity
   route('GET', '/api/health', () => ({ ok: true, environment: ENVIRONMENT, liveActions: 'disabled' }));
-  simRoute('GET', '/api/dev/users', () => cohort().users.map((u) => ({ userId: u.userId, displayName: u.displayName })));
+  simRoute('GET', '/api/dev/users', () => [...cohort().users, ...DFX_USERS].map((u) => ({ userId: u.userId, displayName: u.displayName })));
   simRoute('POST', '/api/dev/login', (ctx) => {
     if (ENVIRONMENT !== 'synthetic') throw notFound('Route');
     return { token: createSession(db, String(ctx.body?.userId ?? '')) };
@@ -230,7 +244,7 @@ export function createApp(db: Db, opts: { staticDir?: string; config?: Config; l
   // ---- signed webhook from the simulated payer (no session; signature authenticates)
   simRoute('POST', '/api/webhooks/sim-payer', (ctx) => handlePayerWebhook(db, ctx.raw, header(ctx, 'x-signature'), header(ctx, 'x-timestamp')));
 
-  for (const register of MODULES) register({ db, route, scoped, header, config: cfg, logger });
+  for (const register of MODULES) register({ db, route, scoped, strongScoped, ident, header, config: cfg, logger });
 
   const staticDir = opts.staticDir;
   const life: Lifecycle = { draining: false, inFlight: 0 };
@@ -270,7 +284,7 @@ export function createApp(db: Db, opts: { staticDir?: string; config?: Config; l
       const match = routes.map((r) => ({ r, m: req.method === r.method ? url.pathname.match(r.pattern) : null })).find((x) => x.m);
       if (!match) throw notFound('Route');
       routeLabel = match.r.path;
-      const raw = req.method === 'POST' || req.method === 'PUT' ? await readBody(req, cfg.http.bodyLimitBytes) : '';
+      const raw = req.method === 'POST' || req.method === 'PUT' ? await readBody(req, Math.max(cfg.http.bodyLimitBytes, match.r.bodyLimitBytes ?? 0)) : '';
       let body: unknown = null;
       const form = /^application\/x-www-form-urlencoded/i.test(String(req.headers['content-type'] ?? ''));
       if (raw && form) body = Object.fromEntries(new URLSearchParams(raw));
@@ -300,7 +314,7 @@ export function createApp(db: Db, opts: { staticDir?: string; config?: Config; l
   return server;
 }
 
-const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json', '.woff2': 'font/woff2' };
+const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.woff2': 'font/woff2' };
 
 function serveStatic(dir: string, pathname: string, res: ServerResponse): boolean {
   const safe = normalize(pathname).replace(/^([/\\])+/, '');

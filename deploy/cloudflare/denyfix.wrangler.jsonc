@@ -1,0 +1,22 @@
+// Hosted invented-data demo of DenyFix for Oryx on Cloudflare Containers (ADR 0131).
+// Deploy from this folder: npm ci && npx wrangler secret put DEMO_PASSWORD && npx wrangler deploy
+{
+  "name": "denyfix-oryx-demo",
+  "main": "denyfix-worker.js",
+  "compatibility_date": "2026-10-01",
+  "observability": { "enabled": true },
+  "containers": [
+    {
+      "class_name": "DenyFixContainer",
+      "image": "registry.cloudflare.com/eb752e5583be446361c38bbf05b22517/denyfix-demo:e16456f",
+      "instance_type": "basic",
+      "max_instances": 1
+    }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "DENYFIX", "class_name": "DenyFixContainer" }]
+  },
+  "exports": {
+    "DenyFixContainer": { "type": "durable-object", "storage": "sqlite" }
+  }
+}
