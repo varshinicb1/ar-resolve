@@ -140,3 +140,49 @@ export function sampleFiles(clientId: string) {
     note: `Invented data. Billed ${formatCents(d.fileTotals.billed)} across ${d.answers.size} lines.`,
   };
 }
+
+const HEADER = ['claim_number', 'line_number', 'insurer', 'plan', 'procedure_code', 'tooth', 'treatment_date', 'sent_date', 'billed',
+  'decision_date', 'paid_code', 'allowed', 'paid', 'patient_share', 'other_insurance', 'agreed_adjustment', 'adjustment_codes', 'denial_code', 'appeal_date'];
+
+function addDaysIso(date: string, days: number) {
+  return new Date(Date.UTC(+date.slice(0, 4), +date.slice(5, 7) - 1, +date.slice(8, 10)) + days * 86_400_000).toISOString().slice(0, 10);
+}
+
+/** Base rows of one invented daily export: claims decided on or before the day, some long enough ago that their appeal window closes soon. */
+function dailyRows(date: string, perDay: number): string[][] {
+  const r = rng(Number(date.replace(/-/g, '')));
+  const pick = <T,>(xs: readonly T[]) => xs[Math.floor(r() * xs.length)];
+  const rows: string[][] = [];
+  for (let n = 1; n <= perDay; n++) {
+    const ins = pick(INSURERS.slice(0, 2)); // the two insurers that gave an appeal window
+    const plan = pick(ins.plans);
+    const window = ins.insurer === 'Northwind Dental' ? 180 : 90;
+    const ago = pick([1, 3, 20, window - 4, window - 10, window - 25]); // some findings come due within two weeks
+    const decided = addDaysIso(date, -ago);
+    const treated = addDaysIso(decided, -21);
+    const [code] = pick(CODES);
+    const fee = feeFor(ins.insurer, plan, code, treated);
+    const pt = Math.round(fee * pick([0, 0.2, 0.5]));
+    let allowed = fee, paid = fee - pt, denial = '', adj = 'CO-45';
+    const sc = pick(['clean', 'clean', 'contract_short', 'payment_short', 'denial']);
+    if (sc === 'contract_short') { allowed = fee - Math.min(750 + Math.floor(r() * 20) * 250, Math.floor(fee / 2)); paid = allowed - Math.round(allowed * (pt / fee)); }
+    if (sc === 'payment_short') paid -= Math.min(500 + Math.floor(r() * 20) * 250, Math.floor(paid / 2));
+    if (sc === 'denial') { allowed = 0; paid = 0; denial = pick(['CO-29', 'CO-197', 'CO-252']); adj = denial; }
+    const ptOut = sc === 'denial' ? 0 : sc === 'contract_short' ? allowed - paid : pt;
+    rows.push([`SYN-D${date.replace(/-/g, '')}-${String(n).padStart(4, '0')}`, '1', ins.insurer, plan, code, '', treated, treated, money(Math.round(fee * 1.3)),
+      decided, '', money(allowed), money(paid), money(ptOut), '', '', adj, denial, '']);
+  }
+  return rows;
+}
+
+/**
+ * One invented Oryx daily export for a practice day (DenyFix 2.1): new lines decided by that day,
+ * plus two lines from the day before whose payment was corrected (changed lines).
+ */
+export function dailyExport(date: string, perDay = 12): { name: string; csv: string; newLines: number; changedLines: number } {
+  const rows = dailyRows(date, perDay);
+  const changed = dailyRows(addDaysIso(date, -1), perDay).filter((x) => !x[17]).slice(0, 2)
+    .map((x) => { const y = [...x]; y[12] = money(Math.max(0, Math.round(Number(y[12]) * 100) - 1500)); y[16] = 'CO-45,CO-253'; return y; });
+  const all = [...rows, ...changed];
+  return { name: `oryx-daily-${date}.csv`, csv: [HEADER.join(','), ...all.map((c) => c.map(csvCell).join(','))].join('\n') + '\n', newLines: rows.length, changedLines: changed.length };
+}

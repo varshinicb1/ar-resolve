@@ -18,7 +18,9 @@ export class PracticeStores {
   private open = new Map<string, Db>();
   /** ':memory:' keeps each practice in its own in-memory database (tests, demo). */
   readonly dir: string;
-  constructor(dir: string) { this.dir = dir; }
+  private onOpen?: (db: Db) => void;
+  /** onOpen runs once per practice database after migrations (e.g. re-evaluating after a rule version change). */
+  constructor(dir: string, onOpen?: (db: Db) => void) { this.dir = dir; this.onOpen = onOpen; }
 
   /** The caller has already resolved the scope against its grants (server/services/auth.ts). */
   forScope(scope: Pick<Scope, 'tenantId' | 'clientId'>): Db {
@@ -32,6 +34,7 @@ export class PracticeStores {
       db = new DatabaseSync(path);
       db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
       migrate(db);
+      this.onOpen?.(db);
       this.open.set(k, db);
     }
     return db;

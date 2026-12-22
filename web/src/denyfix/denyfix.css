@@ -137,6 +137,11 @@
 .dfx-people { display: grid; gap: 10px; margin-top: 40px; }
 .dfx-people button { text-align: left; background: transparent; color: var(--white); border: 1px solid rgba(150, 166, 205, .3); border-radius: 16px; padding: 18px 22px; font-size: 17px; }
 .dfx-people button:hover { border-color: var(--accent); box-shadow: var(--glow); }
+.dfx-code { display: flex; gap: 12px; margin-top: 40px; align-items: stretch; }
+.dfx-code input { flex: 1; min-width: 0; background: transparent; color: var(--white); border: 1px solid rgba(150, 166, 205, .35); border-radius: 16px; padding: 16px 20px; font: 600 28px/1 Inter, system-ui, sans-serif; letter-spacing: .3em; font-variant-numeric: tabular-nums; }
+.dfx-code input:focus { outline: none; border-color: var(--accent); box-shadow: var(--glow); }
+.dfx-demo { margin-top: 28px; color: var(--muted); font-size: 15px; }
+.dfx-demo .dfx-link { font-variant-numeric: tabular-nums; letter-spacing: .08em; }
 
 @media (max-width: 760px) {
   .dfx-head { padding: 20px 24px; gap: 20px; flex-wrap: wrap; }

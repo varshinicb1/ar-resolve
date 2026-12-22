@@ -6,7 +6,7 @@ import './denyfix.css';
 import { Results, WorkList, Finding, Denials, Load, dfxGo } from './screens.tsx';
 
 export interface DfxScope { tenantId: string; tenantName: string; clientId: string; clientName: string; roles: string[] }
-interface Me { userId: string; displayName: string; scopes: DfxScope[]; environment: string }
+interface Me { userId: string; displayName: string; scopes: DfxScope[]; environment: string; secondStepDone: boolean }
 
 function SignIn({ onDone }: { onDone: () => void }) {
   const [people, setPeople] = useState<{ userId: string; displayName: string }[]>([]);
@@ -36,6 +36,38 @@ function SignIn({ onDone }: { onDone: () => void }) {
   );
 }
 
+// Requirement 1.7: a second sign-in step before any claim is shown (ADR 0131).
+function SecondStep({ synthetic, onDone, onCancel }: { synthetic: boolean; onDone: () => void; onCancel: () => void }) {
+  const [code, setCode] = useState('');
+  const [demo, setDemo] = useState('');
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (synthetic) api.get<{ code: string }>('/api/dev/second-step-code').then((r) => setDemo(r.code)).catch(() => {}); }, [synthetic]);
+  const send = async (c: string) => {
+    setBusy(true); setErr('');
+    try { await api.post('/api/auth/second-step', { code: c }); onDone(); } catch (e) { setErr(errorText(e)); setCode(''); }
+    setBusy(false);
+  };
+  return (
+    <div className="dfx-signin">
+      <img src="/denyfix-logo.png" alt="DenyFix.AI" />
+      <h1 className="dfx-h1">One more step.</h1>
+      <p className="dfx-sub">Enter the six-digit code from your authenticator app.</p>
+      <form className="dfx-code" onSubmit={(e) => { e.preventDefault(); if (code.length === 6) send(code); }}>
+        <label htmlFor="dfx-code" style={{ position: 'absolute', left: -9999 }}>Six-digit code</label>
+        <input id="dfx-code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} autoFocus
+          onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="000000" />
+        <button className="dfx-primary" disabled={busy || code.length !== 6}>Continue</button>
+      </form>
+      {err && <div className="dfx-alert">{err}</div>}
+      {synthetic && demo && (
+        <p className="dfx-demo">Demo authenticator, invented for this person: <button className="dfx-link" onClick={() => setCode(demo)}>{demo.slice(0, 3)} {demo.slice(3)}</button></p>
+      )}
+      <p style={{ marginTop: 32 }}><button className="dfx-link" onClick={onCancel}>Use a different account</button></p>
+    </div>
+  );
+}
+
 export function DenyFix({ route }: { route: string }) {
   const [me, setMe] = useState<Me | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -47,6 +79,7 @@ export function DenyFix({ route }: { route: string }) {
     }
     try {
       const m = await api.get<Me>('/api/me');
+      m.secondStepDone = (await api.get<{ done: boolean }>('/api/auth/second-step')).done;
       const cur = m.scopes.find((s) => s.tenantId === session.tenantId && s.clientId === session.clientId);
       const pick = cur && cur.tenantId === 'tn_revgen' ? cur : m.scopes.find((s) => s.tenantId === 'tn_revgen') ?? cur ?? m.scopes[0];
       if (pick) { session.setScope(pick.tenantId, pick.clientId); setScopeKey(`${pick.tenantId}/${pick.clientId}`); }
@@ -58,6 +91,7 @@ export function DenyFix({ route }: { route: string }) {
 
   if (!loaded) return <div className="dfx" />;
   if (!me) return <div className="dfx"><SignIn onDone={loadMe} /></div>;
+  if (!me.secondStepDone) return <div className="dfx"><SecondStep synthetic={me.environment === 'synthetic'} onDone={loadMe} onCancel={() => { session.clear(); setMe(null); }} /></div>;
 
   const parts = route.split('?')[0].split('/').filter(Boolean).slice(1); // after "denyfix"
   const params = new URLSearchParams(route.split('?')[1] ?? '');

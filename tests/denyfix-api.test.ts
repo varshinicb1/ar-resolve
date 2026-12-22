@@ -6,10 +6,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { start, type Client, type Harness } from './helpers.ts';
 import { all } from '../server/db/db.ts';
+import { dfxAs } from './denyfix-helpers.ts';
 import { generate, feesCsv, appealRulesCsv } from '../server/denyfix/samples.ts';
 
 const T = 'tn_revgen';
-const as = (h: Harness, user: string, practice = 'cl_dfx_pine') => h.as(user, T, practice);
+const as = dfxAs;
 const load = (c: Client, kind: string, csv: string, sourceName = `${kind}.csv`) => c.post('/api/denyfix/files', { kind, csv, sourceName });
 
 async function loaded(h: Harness, lines = 200, seed = 7, practice = 'cl_dfx_pine') {

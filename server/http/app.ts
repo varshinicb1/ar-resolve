@@ -4,7 +4,7 @@ import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type Db, all, one } from '../db/db.ts';
 import { AppError, invalid, notFound } from '../util.ts';
-import { authenticate, createSession, listScopes, requirePerm, resolveScope, type Scope } from '../services/auth.ts';
+import { authenticate, createSession, listScopes, requirePerm, resolveScope, type Identity, type Scope } from '../services/auth.ts';
 import { correctFact, importInventory, investigate, listAccounts, simulateCall } from '../services/workflow.ts';
 import { reviewAction } from '../services/review.ts';
 import { accountView, auditExport } from '../services/views.ts';
@@ -39,6 +39,8 @@ export interface Lifecycle { draining: boolean; inFlight: number }
 const LIFECYCLES = new WeakMap<Server, Lifecycle>();
 export const lifecycleOf = (s: Server): Lifecycle | undefined => LIFECYCLES.get(s);
 const PRINCIPALS = new WeakMap<IncomingMessage, string>();
+// How the caller's session met the second sign-in step, for strongScoped (ADR 0131).
+const FACTORS = new WeakMap<IncomingMessage, string | null>();
 
 // Feature modules register their routes through this surface (see server/http/modules.ts).
 export interface ModuleApi {
@@ -46,6 +48,10 @@ export interface ModuleApi {
   /** opts.bodyLimitBytes raises the body limit for one route only (DenyFix uploads, ADR 0130). */
   route: (method: string, path: string, handler: Handler, opts?: { bodyLimitBytes?: number }) => void;
   scoped: (ctx: Ctx) => Scope;
+  /** Like scoped, and refuses a person whose session has not met the second sign-in step (ADR 0131). */
+  strongScoped: (ctx: Ctx) => Scope;
+  /** The authenticated caller, without scope. */
+  ident: (ctx: Ctx) => Identity;
   header: (ctx: Ctx, k: string) => string | undefined;
   /** Deployment configuration (ADR 0090). */
   config: Config;
@@ -117,6 +123,7 @@ export function createApp(db: Db, opts: { staticDir?: string; config?: Config; l
     else if (token) id = authenticate(db, token);
     else id = authenticateCookie(db, cfg, ctx.req); // SSO browser session + CSRF, ADR 0090
     PRINCIPALS.set(ctx.req, id.userId);
+    FACTORS.set(ctx.req, id.secondFactor ?? null);
     return id;
   };
   const scoped = (ctx: Ctx): Scope => {
@@ -124,6 +131,11 @@ export function createApp(db: Db, opts: { staticDir?: string; config?: Config; l
     if (!id.apiKey) return resolveScope(db, id, header(ctx, 'x-tenant'), header(ctx, 'x-client'));
     const s = keyScope(db, id, header(ctx, 'x-tenant') ?? '', header(ctx, 'x-client') ?? '');
     recordKeyRequest(db, s, ctx.req.method ?? '', new URL(ctx.req.url ?? '/', 'http://localhost').pathname);
+    return s;
+  };
+  const strongScoped = (ctx: Ctx): Scope => {
+    const s = scoped(ctx);
+    if (!s.serviceKeyId && !FACTORS.get(ctx.req)) throw new AppError(401, 'second_step_required', 'Finish the second sign-in step first');
     return s;
   };
   const header = (ctx: Ctx, k: string) => { const v = ctx.req.headers[k]; return Array.isArray(v) ? v[0] : v; };
@@ -232,7 +244,7 @@ export function createApp(db: Db, opts: { staticDir?: string; config?: Config; l
   // ---- signed webhook from the simulated payer (no session; signature authenticates)
   simRoute('POST', '/api/webhooks/sim-payer', (ctx) => handlePayerWebhook(db, ctx.raw, header(ctx, 'x-signature'), header(ctx, 'x-timestamp')));
 
-  for (const register of MODULES) register({ db, route, scoped, header, config: cfg, logger });
+  for (const register of MODULES) register({ db, route, scoped, strongScoped, ident, header, config: cfg, logger });
 
   const staticDir = opts.staticDir;
   const life: Lifecycle = { draining: false, inFlight: 0 };

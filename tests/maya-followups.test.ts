@@ -319,7 +319,7 @@ test('retention: placeholder policy is versioned data; purge tombstones with has
     assert.ok(one(h.db, "SELECT 1 FROM audit_events WHERE event_type='retention_purge_run' AND actor_id='system:retention'"));
     assert.ok((await ana.get('/api/governance/retention')).body.runs.length >= 3);
     // Sessions: deployment-wide, shortest client period.
-    run(h.db, "INSERT INTO sessions VALUES ('old-session-hash','u_ana','2026-01-01T00:00:00Z','2026-01-02T00:00:00Z')");
+    run(h.db, "INSERT INTO sessions (token_sha256, user_id, created_at, expires_at) VALUES ('old-session-hash','u_ana','2026-01-01T00:00:00Z','2026-01-02T00:00:00Z')");
     assert.ok(purgeSessions(h.db) >= 1);
     assert.ok(!one(h.db, "SELECT 1 FROM sessions WHERE token_sha256='old-session-hash'"));
     // Scope: another tenant's purge touches nothing here.

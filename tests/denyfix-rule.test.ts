@@ -119,7 +119,7 @@ test('every finding carries its proof: contract fee, allowed fee and source line
   assert.equal(e.proof.find((p) => p.label === 'Allowed by insurer')!.value, '$1,000.00');
   assert.equal(e.proof.find((p) => p.label === 'Claim line')!.source!.line, 2);
   assert.equal(e.ruleId, 'DFX-PAY');
-  assert.equal(e.ruleVersion, 1);
+  assert.equal(e.ruleVersion, 2);
 });
 
 test('privacy screen: names, birth dates, SSNs, card and bank details', () => {

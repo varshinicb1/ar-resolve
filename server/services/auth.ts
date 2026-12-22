@@ -32,6 +32,12 @@ export const PERMISSIONS = {
   // DenyFix (ADR 0130): a RevGen biller marks findings right, wrong or unsure, and records money collected.
   dfx_review: ['specialist', 'reviewer'],
   dfx_collect: ['specialist', 'reviewer', 'supervisor'],
+  // DenyFix phase 2 (ADR 0131)
+  dfx_feed_alert: ['specialist', 'reviewer', 'supervisor'],
+  dfx_draft_appeal: ['specialist', 'reviewer'],
+  dfx_approve_appeal: ['reviewer', 'supervisor'],
+  dfx_send_appeal: ['specialist', 'reviewer', 'supervisor'],
+  dfx_check_letter: ['specialist', 'reviewer'],
 } as const satisfies Record<string, readonly Role[]>;
 
 export type Permission = keyof typeof PERMISSIONS;
@@ -51,12 +57,15 @@ export interface Identity {
   displayName: string;
   /** Named API key (service account), ADR 0080. Absent for the development identity. */
   apiKey?: { keyId: string; tenantId: string; clientId: string; roles: Role[]; createdBy: string };
+  /** How this session met the second sign-in step, or null when it has not (ADR 0131). */
+  secondFactor?: string | null;
 }
 
 // Permissions a service key never holds, whatever its roles: approvals, logic changes and
 // administration stay with named people (ADR 0080).
 export const HUMAN_ONLY: readonly Permission[] = ['review', 'approve_writeback', 'rule_author', 'rule_approve', 'integration_admin', 'manage_api_keys',
-  'manage_retention', 'request_data_deletion', 'approve_data_deletion', 'manage_phi_keys', 'manage_recording', 'dfx_review'];
+  'manage_retention', 'request_data_deletion', 'approve_data_deletion', 'manage_phi_keys', 'manage_recording', 'dfx_review',
+  'dfx_approve_appeal', 'dfx_check_letter'];
 
 const SESSION_HOURS = 12;
 
@@ -65,16 +74,16 @@ export function createSession(db: Db, userId: string): string {
   if (!user) throw new AppError(401, 'unknown_user', 'Unknown development user');
   const token = newToken();
   const expires = new Date(now().getTime() + SESSION_HOURS * 3600_000).toISOString();
-  run(db, 'INSERT INTO sessions VALUES (?, ?, ?, ?)', sha256(token), userId, nowIso(), expires);
+  run(db, 'INSERT INTO sessions (token_sha256, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)', sha256(token), userId, nowIso(), expires);
   return token;
 }
 
 export function authenticate(db: Db, token: string | undefined): Identity {
   if (!token) throw new AppError(401, 'unauthenticated', 'Sign in required');
-  const row = one<{ user_id: string; display_name: string; expires_at: string }>(db,
-    'SELECT s.user_id, u.display_name, s.expires_at FROM sessions s JOIN users u USING (user_id) WHERE s.token_sha256 = ?', sha256(token));
+  const row = one<{ user_id: string; display_name: string; expires_at: string; second_factor: string | null }>(db,
+    'SELECT s.user_id, u.display_name, s.expires_at, s.second_factor FROM sessions s JOIN users u USING (user_id) WHERE s.token_sha256 = ?', sha256(token));
   if (!row || row.expires_at < nowIso()) throw new AppError(401, 'unauthenticated', 'Session expired or invalid');
-  return { userId: row.user_id, displayName: row.display_name };
+  return { userId: row.user_id, displayName: row.display_name, secondFactor: row.second_factor };
 }
 
 export function listScopes(db: Db, userId: string) {

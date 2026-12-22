@@ -6,6 +6,9 @@ import { requirePerm, type Scope } from '../services/auth.ts';
 import { audit } from '../services/audit.ts';
 import { evaluate, type AppealRule, type ClaimLine, type Evaluation, type Fee } from '../../shared/denyfix/rule.ts';
 import { ptx } from './store.ts';
+import { localNow } from './feed.ts';
+import { addDays } from '../../shared/denyfix/values.ts';
+import { DEADLINES, urgencyOf } from '../../shared/denyfix/deadlines.ts';
 
 interface LineRow {
   line_key: string; claim_number: string; line_number: string; insurer: string; plan: string; code: string; paid_code: string | null; tooth: string;
@@ -118,12 +121,18 @@ export function listFindings(control: Db, practice: Db, scope: Scope, q: ListQue
   const page = Math.max(1, Number(q.page) || 1);
   const sql = `FROM dfx_findings f JOIN dfx_claim_lines l USING (line_key) WHERE ${where.join(' AND ')}`;
   const total = one<{ n: number; cents: number }>(practice, `SELECT count(*) n, coalesce(sum(${bucket === 'collected' ? 'f.collected_cents' : 'f.amount_cents'}),0) cents ${sql}`, ...params)!;
-  // Biggest amount first, then the nearest deadline (requirements "How the work flows", step 4).
-  const items = all<Record<string, unknown>>(practice, `SELECT ${LIST_COLUMNS} ${sql} ORDER BY f.amount_cents DESC, coalesce(f.deadline,'9999-12-31'), l.claim_number, l.line_number LIMIT ? OFFSET ?`,
-    ...params, pageSize, (page - 1) * pageSize).map(camel);
+  // 2.2: open money whose appeal deadline falls within DEADLINES.dueSoonDays comes first, nearest
+  // deadline first; then the biggest amount, then the nearest deadline (phase 1 order).
+  const today = localNow().date;
+  const soon = addDays(today, DEADLINES.dueSoonDays);
+  const due = `(f.state='counted' AND f.review<>'wrong' AND f.collected_cents=0 AND f.deadline BETWEEN '${today}' AND '${soon}')`;
+  const items = all<Record<string, unknown>>(practice, `SELECT ${LIST_COLUMNS} ${sql} ORDER BY CASE WHEN ${due} THEN 0 ELSE 1 END, CASE WHEN ${due} THEN f.deadline END,
+    f.amount_cents DESC, coalesce(f.deadline,'9999-12-31'), l.claim_number, l.line_number LIMIT ? OFFSET ?`,
+    ...params, pageSize, (page - 1) * pageSize).map(camel).map((i) => ({ ...i, ...urgencyOf(i.deadline as string | null, today) }) as Record<string, unknown>);
+  const dueSoon = one<{ n: number }>(practice, `SELECT count(*) n FROM dfx_findings f WHERE ${due}`)!.n;
   audit(control, { tenantId: scope.tenantId, clientId: scope.clientId, actorId: scope.userId, objectType: 'dfx_worklist', objectId: bucket, eventType: 'dfx_worklist_viewed',
     details: { bucket, kind: q.kind ?? null, review: q.review ?? null, searched: !!q.q, page, shown: items.length, findingIds: items.map((i) => i.findingId) } });
-  return { bucket, total: total.n, totalCents: total.cents, page, pageSize, items };
+  return { bucket, total: total.n, totalCents: total.cents, page, pageSize, today, dueSoonDays: DEADLINES.dueSoonDays, dueSoon, items };
 }
 
 export function findingDetail(control: Db, practice: Db, scope: Scope, findingId: string) {
@@ -218,7 +227,10 @@ export function totals(practice: Db) {
 
 export function results(practice: Db, scope: Scope) {
   requirePerm(scope, 'view');
-  return totals(practice);
+  const today = localNow().date;
+  const dueSoon = one<{ n: number; c: number }>(practice, `SELECT count(*) n, coalesce(sum(amount_cents),0) c FROM dfx_findings f WHERE f.state='counted' AND f.review<>'wrong' AND f.collected_cents=0 AND f.deadline BETWEEN ? AND ?`,
+    today, addDays(today, DEADLINES.dueSoonDays))!;
+  return { ...totals(practice), dueSoon: { findings: dueSoon.n, cents: dueSoon.c, withinDays: DEADLINES.dueSoonDays } };
 }
 
 /** Requirements 1.4: denials with reason, date, amount and whether an appeal exists. */

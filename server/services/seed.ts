@@ -3,6 +3,7 @@ import { type Db, one, run, tx } from '../db/db.ts';
 import { cohort } from '../connectors/synthetic-source.ts';
 import { seedRules } from './rules.ts';
 import { seedOperations } from './ops-seed.ts';
+import { enrolSynthetic } from './second-step.ts';
 import { DFX_PRACTICES, DFX_TENANT, DFX_USERS } from '../denyfix/samples.ts';
 
 export function seed(db: Db): void {
@@ -27,6 +28,7 @@ export function seed(db: Db): void {
         else run(db, 'INSERT OR IGNORE INTO grants VALUES (?,?,?,?)', u.userId, tenantId, clientId, role);
       }
     }
+    for (const u of DFX_USERS) enrolSynthetic(db, u.userId); // invented authenticator secrets (ADR 0131)
     seedRules(db);
     seedOperations(db); // calendars, review-interval policies, attribution rule
   });

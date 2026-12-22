@@ -16,8 +16,11 @@ import { addDays, formatCents } from './values.ts';
 
 export const RULE = Object.freeze({
   id: 'DFX-PAY',
-  version: 1,
+  // v2 (phase 2, ADR 0131): the appeal deadline is also worked out for counted short payments and
+  // downcodes, from the same appeal window, so findings near their deadline can move to the top.
+  version: 2,
   title: 'Contract fee and payment check for dental claim lines',
+  deadlineFor: ['denial', 'short_payment', 'downcode'],
   minimumCents: 1,
   blankAsZero: ['other_insurance', 'agreed_adjustment'],
   required: ['allowed', 'paid', 'patient_share'],
@@ -120,7 +123,15 @@ export function evaluate(line: ClaimLine, fees: readonly Fee[], appealRules: rea
   const amount = owed >= RULE.minimumCents ? owed : 0;
   const basis = amount === 0 ? null : contractDiff > 0 && paymentDiff > 0 ? 'both' : contractDiff > 0 ? 'contract' : 'payment';
   proof.push({ label: 'Owed, counted once', value: amount ? `${formatCents(amount)}${basis === 'both' ? ' (both differences, one finding)' : ''}` : 'Nothing owed' });
-  return { ...base, kind, state: amount ? 'counted' : 'no_difference', amountCents: amount, contractDiffCents: contractDiff, paymentDiffCents: paymentDiff, basis, fee, deadline: null, deadlineRule: null, proof, missing: [] };
+  let deadline: string | null = null, deadlineRule: AppealRule | null = null;
+  if (amount) {
+    deadlineRule = appealRuleFor(appealRules, line.insurer, line.plan);
+    deadline = deadlineRule && line.decisionDate ? addDays(line.decisionDate, deadlineRule.days) : null;
+    proof.push(deadlineRule
+      ? { label: 'Appeal deadline', value: deadline ? `${deadline} (${deadlineRule.days} days from the payment decision, given by ${deadlineRule.givenBy})` : `${deadlineRule.days} days from decision, but the decision date is missing`, source: deadlineRule.source }
+      : { label: 'Appeal deadline', value: 'Not shown: no appeal rule from RevGen or the insurer for this plan' });
+  }
+  return { ...base, kind, state: amount ? 'counted' : 'no_difference', amountCents: amount, contractDiffCents: contractDiff, paymentDiffCents: paymentDiff, basis, fee, deadline, deadlineRule, proof, missing: [] };
 }
 
 export { src as sourceText };
