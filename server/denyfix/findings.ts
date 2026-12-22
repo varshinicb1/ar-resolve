@@ -132,11 +132,12 @@ export function findingDetail(control: Db, practice: Db, scope: Scope, findingId
   if (!f) throw notFound('Finding');
   const line = one<LineRow>(practice, 'SELECT * FROM dfx_claim_lines WHERE line_key=?', f.line_key)!;
   const events = all<{ event: string; actor_id: string; details: string; at: string }>(practice, 'SELECT event, actor_id, details, at FROM dfx_finding_events WHERE finding_id=? ORDER BY seq', findingId)
-    .map((e) => ({ event: e.event, actorId: e.actor_id, at: e.at, details: JSON.parse(e.details) }));
+    .map((e) => ({ event: e.event, actorId: e.actor_id, actorName: one<{ display_name: string }>(control, 'SELECT display_name FROM users WHERE user_id=?', e.actor_id)?.display_name ?? e.actor_id, at: e.at, details: JSON.parse(e.details) }));
   // Requirements 1.7: every view of a claim is logged with the person and the time.
   audit(control, { tenantId: scope.tenantId, clientId: scope.clientId, actorId: scope.userId, objectType: 'dfx_finding', objectId: findingId, eventType: 'dfx_claim_viewed', details: {} });
   return {
     findingId: f.finding_id, kind: f.kind, state: f.state, amountCents: f.amount_cents, basis: f.basis, deadline: f.deadline, review: f.review, reviewedBy: f.reviewed_by,
+    reviewedByName: f.reviewed_by ? one<{ display_name: string }>(control, 'SELECT display_name FROM users WHERE user_id=?', f.reviewed_by)?.display_name ?? f.reviewed_by : null,
     reviewedAt: f.reviewed_at, reviewReason: f.review_reason, collectedCents: f.collected_cents, evidenceSha256: f.evidence_sha256, ruleId: f.rule_id, ruleVersion: f.rule_version,
     evaluation: JSON.parse(f.evaluation) as Evaluation, line: camel(line as unknown as Record<string, unknown>), events,
   };

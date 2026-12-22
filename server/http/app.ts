@@ -302,7 +302,7 @@ export function createApp(db: Db, opts: { staticDir?: string; config?: Config; l
   return server;
 }
 
-const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json', '.woff2': 'font/woff2' };
+const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.woff2': 'font/woff2' };
 
 function serveStatic(dir: string, pathname: string, res: ServerResponse): boolean {
   const safe = normalize(pathname).replace(/^([/\\])+/, '');
