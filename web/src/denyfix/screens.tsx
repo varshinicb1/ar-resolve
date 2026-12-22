@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, errorText, type ApiError } from '../api.ts';
+import { AppealPanel } from './screens2.tsx';
 
 export const dfxGo = (path: string) => { location.hash = `/denyfix${path}`; };
 
@@ -32,6 +33,7 @@ export function Heartbeat() {
 
 interface Totals {
   found: { cents: number; findings: number }; confirmed: { cents: number; findings: number }; collected: { cents: number; findings: number };
+  dueSoon?: { findings: number; cents: number; withinDays: number };
   needs: Record<string, number>; reviews: Record<string, number>; claimLines: number; reviewedCount: number; confirmedShare: number | null;
   byKind: Record<string, { cents: number; findings: number }>;
 }
@@ -62,6 +64,7 @@ export function Results({ practice }: { practice: string }) {
         <a href="#/denyfix/work?bucket=collected"><div className="label">Collected</div><div className="num">{usd(t.collected.cents)}</div><div className="hint">{plural(t.collected.findings, 'claim line')}</div></a>
       </div>
       <p className="dfx-quiet">
+        {t.dueSoon && t.dueSoon.findings > 0 && <><a href="#/denyfix/work?bucket=found">{plural(t.dueSoon.findings, 'claim')}, {usd(t.dueSoon.cents)}, reach their appeal deadline within {t.dueSoon.withinDays} days.</a> </>}
         {needs > 0 && <><a href="#/denyfix/work?bucket=needs_data">{plural(needs, 'line')} need a fee or data</a> and add $0 until then. </>}
         {t.reviewedCount > 0 && <>{Math.round((t.confirmedShare ?? 0) * 100)}% of {plural(t.reviewedCount, 'reviewed finding')} marked right.</>}
       </p>
@@ -70,8 +73,8 @@ export function Results({ practice }: { practice: string }) {
 }
 
 // ---- Work list
-interface Item { findingId: string; kind: string; state: string; amountCents: number; deadline: string | null; review: string; collectedCents: number; claimNumber: string; lineNumber: string; insurer: string; plan: string; code: string; paidCode: string | null; treatmentDate: string }
-interface ListOut { bucket: string; total: number; totalCents: number; page: number; pageSize: number; items: Item[] }
+interface Item { urgency: 'due_soon' | 'past' | null; daysLeft: number | null; findingId: string; kind: string; state: string; amountCents: number; deadline: string | null; review: string; collectedCents: number; claimNumber: string; lineNumber: string; insurer: string; plan: string; code: string; paidCode: string | null; treatmentDate: string }
+interface ListOut { bucket: string; total: number; totalCents: number; page: number; pageSize: number; dueSoon: number; dueSoonDays: number; items: Item[] }
 
 const BUCKETS: [string, string][] = [['found', 'Found'], ['confirmed', 'Confirmed'], ['collected', 'Collected'], ['needs_data', 'Needs a fee'], ['wrong', 'Marked wrong']];
 const HEAD: Record<string, (n: number) => string> = {
@@ -90,7 +93,7 @@ export function WorkList({ params }: { params: URLSearchParams }) {
   return (
     <section>
       <h1 className="dfx-h1">{data ? HEAD[bucket](data.total) : '\u00a0'}</h1>
-      <p className="dfx-sub">{data ? `${usd(data.totalCents)}${bucket === 'collected' ? ' collected' : ''}. Biggest amount first, then the nearest deadline.` : '\u00a0'}</p>
+      <p className="dfx-sub">{data ? `${usd(data.totalCents)}${bucket === 'collected' ? ' collected' : ''}. ${data.dueSoon ? `${plural(data.dueSoon, 'claim')} due within ${data.dueSoonDays} days come first, then` : ''} ${data.dueSoon ? 'the' : 'The'} biggest amount.` : '\u00a0'}</p>
       <div className="dfx-tools">
         <div className="dfx-seg" role="group" aria-label="Which claims">
           {BUCKETS.map(([b, label]) => <button key={b} aria-pressed={b === bucket} onClick={() => dfxGo(`/work?bucket=${b}`)}>{label}</button>)}
@@ -113,7 +116,7 @@ export function WorkList({ params }: { params: URLSearchParams }) {
                   <td>{i.insurer}<div className="dim" style={{ fontSize: 13, marginTop: 4 }}>{i.plan}</div></td>
                   <td className="dfx-mono">{i.code}{i.paidCode && i.paidCode !== i.code ? ` → ${i.paidCode}` : ''}</td>
                   <td className="dim">{i.treatmentDate}</td>
-                  <td className="dim">{i.deadline ?? '—'}</td>
+                  <td className="dim">{i.deadline ?? '—'}{i.urgency === 'due_soon' && <div className="dfx-due">{i.daysLeft === 0 ? 'Due today' : `${i.daysLeft} days left`}</div>}{i.urgency === 'past' && <div className="dim" style={{ fontSize: 13 }}>Window closed</div>}</td>
                   <td><span className={`dfx-tag ${i.review}`}>{REVIEW[i.review]}</span></td>
                 </tr>
               ))}
@@ -140,7 +143,7 @@ interface Detail {
   events: { event: string; actorId: string; actorName: string; at: string; details: Record<string, unknown> }[];
 }
 
-export function Finding({ id, roles }: { id: string; roles: string[] }) {
+export function Finding({ id, roles, me }: { id: string; roles: string[]; me: string }) {
   const { data: f, err, reload } = useLoad<Detail>(`/api/denyfix/findings/${id}`);
   const [choice, setChoice] = useState<string>('');
   const [reason, setReason] = useState('');
@@ -201,6 +204,7 @@ export function Finding({ id, roles }: { id: string; roles: string[] }) {
             </div>
           )}
           {msg && <div className={msg.ok ? 'dfx-ok' : 'dfx-alert'}>{msg.text}</div>}
+          {f.state === 'counted' && f.review !== 'wrong' && <AppealPanel findingId={f.findingId} roles={roles} me={me} />}
           {f.events.length > 0 && <ul className="dfx-history">{f.events.map((e, i) => <li key={i}>{e.at.slice(0, 16).replace('T', ' ')} · {e.event.replace('marked_', 'marked ').replace('_', ' ')} · {e.actorName}</li>)}</ul>}
         </div>
       )}

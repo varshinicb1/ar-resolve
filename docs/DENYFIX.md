@@ -24,7 +24,13 @@ Sign in as **Lee (RevGen lead)**, open **Load**, and use the invented sample for
 | 1.6 Found, confirmed and collected as three numbers; each opens to its claims | Implemented | "1.6" |
 | 1.7 A user from one practice cannot open another's claims | Implemented | "1.7" (separate database per practice and server scope) |
 | 1.7 Every view of a claim logged with person and time | Implemented | "1.7" (hash-chained audit) |
-| 1.7 Nobody gets in without a second login step | Implemented by delegation: OIDC single sign-on (ADR 0090), the identity provider enforces the second step. DenyFix does not yet check the `amr` claim itself | Not tested in DenyFix |
+| 1.7 Nobody gets in without a second login step | Implemented (ADR 0131): a six-digit authenticator code (RFC 6238), or single sign-on whose `amr` claim reports multi-factor. Every DenyFix request is refused until the step is done; 5 wrong codes lock the session; a code cannot be reused | tests/denyfix-second-step.test.ts (five tests) |
+| 2.1 Daily feed from Oryx; a missed day raises an alert | Implemented for files handed to DenyFix. Same day twice is ignored; a different file for a loaded day is refused. The pull from Oryx itself is Blocked (no Oryx API) | tests/denyfix-phase2.test.ts "2.1" |
+| 2.2 Findings near their appeal deadline (14 days, rule DFX-DUE v1) come first | Implemented | "2.2" |
+| 2.3 Appeal drafts use only the claim's facts; a second person approves the exact text; sent only after approval | Implemented. "Send" is a Mocked hand-off to RevGen (`transmitted: false`); nothing reaches an insurer | "2.3" |
+| 2.4 Scanned letters: each value read is checked by a person before it counts | Implemented. The reader is Mocked (pattern reader standing in for Google Document AI or Gemini); live reading Blocked until a BAA and a Google Cloud project exist | "2.4" |
+| 2.5 Patterns by insurer, treatment and number of claims (3 or more) | Implemented | "2.5" |
+| Hosted demo with invented data | Implemented on Cloudflare (website only, as the requirements allow): password gate, then sign-in and the second step | deploy/cloudflare/DENYFIX_DEPLOY.md |
 | Reject files with patient names, birth dates, card or bank details | Implemented | "privacy" test |
 | Show findings inside Oryx (phase 3) | Blocked: no Oryx partner API known | Requirements, open questions |
 | Google Cloud, US regions, one Cloud SQL database per practice | Planned (below). Not deployed: no project access from this environment | — |
@@ -71,4 +77,4 @@ Every practice, person, insurer, plan, claim number and amount in the samples an
 
 ## Screens
 
-Sign in, Results, Work list, Finding, Denials and Load: see [docs/screenshots/denyfix](screenshots/denyfix).
+Sign in, Results, Work list, Finding, Denials and Load, and for phase 2 Feed, Patterns, Letters and the appeal on a finding: see [docs/screenshots/denyfix](screenshots/denyfix).

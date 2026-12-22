@@ -1,9 +1,10 @@
-// DenyFix for Oryx, phase 1 screens (ADR 0130). One idea per screen:
-// Results (three numbers), Work list, Finding (proof and decision), Denials, Load.
+// DenyFix for Oryx screens (ADR 0130, 0131). One idea per screen: Results (three numbers), Work list,
+// Finding (proof, decision, appeal), Denials, Patterns, Letters, Feed, Load.
 import { useCallback, useEffect, useState } from 'react';
 import { api, session, errorText } from '../api.ts';
 import './denyfix.css';
 import { Results, WorkList, Finding, Denials, Load, dfxGo } from './screens.tsx';
+import { Feed, Letters, Patterns } from './screens2.tsx';
 
 export interface DfxScope { tenantId: string; tenantName: string; clientId: string; clientName: string; roles: string[] }
 interface Me { userId: string; displayName: string; scopes: DfxScope[]; environment: string; secondStepDone: boolean }
@@ -98,7 +99,7 @@ export function DenyFix({ route }: { route: string }) {
   const screen = parts[0] ?? 'results';
   const scope = me.scopes.find((s) => `${s.tenantId}/${s.clientId}` === scopeKey);
   const roles = scope?.roles ?? [];
-  const nav: [string, string][] = [['results', 'Results'], ['work', 'Work list'], ['denials', 'Denials'], ['load', 'Load']];
+  const nav: [string, string][] = [['results', 'Results'], ['work', 'Work list'], ['denials', 'Denials'], ['patterns', 'Patterns'], ['letters', 'Letters'], ['feed', 'Feed'], ['load', 'Load']];
 
   return (
     <div className="dfx">
@@ -115,7 +116,7 @@ export function DenyFix({ route }: { route: string }) {
           }}>
             {me.scopes.map((s) => <option key={`${s.tenantId}/${s.clientId}`} value={`${s.tenantId}/${s.clientId}`}>{s.clientName}</option>)}
           </select>
-          <span>{me.displayName}</span>
+          <span title={me.displayName}>{me.displayName.split(' (')[0]}</span>
           <button className="dfx-link" onClick={async () => {
             let end: string | null = null;
             if (!session.token && session.csrf) { try { end = (await api.post<{ endSessionUrl: string | null }>('/api/auth/logout')).endSessionUrl; } catch { /* gone */ } }
@@ -128,8 +129,11 @@ export function DenyFix({ route }: { route: string }) {
       <main key={scopeKey} className="dfx-page">
         {screen === 'results' && <Results practice={scope?.clientName ?? ''} />}
         {screen === 'work' && <WorkList params={params} />}
-        {screen === 'finding' && parts[1] && <Finding id={parts[1]} roles={roles} />}
+        {screen === 'finding' && parts[1] && <Finding id={parts[1]} roles={roles} me={me.userId} />}
         {screen === 'denials' && <Denials />}
+        {screen === 'patterns' && <Patterns />}
+        {screen === 'letters' && <Letters id={parts[1]} roles={roles} synthetic={me.environment === 'synthetic'} />}
+        {screen === 'feed' && <Feed roles={roles} synthetic={me.environment === 'synthetic'} />}
         {screen === 'load' && <Load roles={roles} synthetic={me.environment === 'synthetic'} />}
       </main>
     </div>
