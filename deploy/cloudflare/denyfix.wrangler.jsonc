@@ -8,7 +8,7 @@
   "containers": [
     {
       "class_name": "DenyFixContainer",
-      "image": "registry.cloudflare.com/eb752e5583be446361c38bbf05b22517/denyfix-demo:4b3e1ed",
+      "image": "registry.cloudflare.com/eb752e5583be446361c38bbf05b22517/denyfix-demo:e16456f",
       "instance_type": "basic",
       "max_instances": 1
     }

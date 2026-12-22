@@ -17,3 +17,8 @@ second sign-in step (an invented authenticator code shown on screen in the synth
 
 With Docker and a Cloudflare API token, `npx wrangler deploy -c denyfix.wrangler.jsonc` does the same.
 The container disk is ephemeral: after 30 idle minutes it stops and the next visit starts with fresh invented data.
+
+## Updating the demo
+Rebuild `web/dist`, re-stage the app layer, run `assemble.mjs` and `push.mjs` with a new tag, then create a
+rollout (POST /accounts/{id}/containers/applications/{app}/rollouts, strategy rolling, step 100,
+target_configuration.image = the new tag). Live image since 2026-12-22: `denyfix-demo:e16456f` (phase 2 screens).
