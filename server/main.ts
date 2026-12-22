@@ -1,5 +1,5 @@
 import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { openDb } from './db/db.ts';
 import { createApp, DEFAULT_STATIC } from './http/app.ts';
 import { startWorker } from './services/outbox.ts';
@@ -30,6 +30,8 @@ if (phiProblems.length) {
 
 mkdirSync(dirname(cfg.dbPath), { recursive: true });
 const db = openDb(cfg.dbPath);
+// DenyFix keeps one database per practice beside the control database unless told otherwise (ADR 0130).
+process.env.AR_DENYFIX_DIR ??= join(dirname(cfg.dbPath), 'denyfix');
 seedFor(db, cfg);
 const server = createApp(db, { staticDir: DEFAULT_STATIC, config: cfg, logger });
 server.listen(cfg.port, () => {

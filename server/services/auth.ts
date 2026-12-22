@@ -29,6 +29,9 @@ export const PERMISSIONS = {
   manage_phi_keys: ['supervisor'],
   manage_recording: ['supervisor'],
   view_recordings: ['supervisor', 'reviewer', 'auditor'],
+  // DenyFix (ADR 0130): a RevGen biller marks findings right, wrong or unsure, and records money collected.
+  dfx_review: ['specialist', 'reviewer'],
+  dfx_collect: ['specialist', 'reviewer', 'supervisor'],
 } as const satisfies Record<string, readonly Role[]>;
 
 export type Permission = keyof typeof PERMISSIONS;
@@ -53,7 +56,7 @@ export interface Identity {
 // Permissions a service key never holds, whatever its roles: approvals, logic changes and
 // administration stay with named people (ADR 0080).
 export const HUMAN_ONLY: readonly Permission[] = ['review', 'approve_writeback', 'rule_author', 'rule_approve', 'integration_admin', 'manage_api_keys',
-  'manage_retention', 'request_data_deletion', 'approve_data_deletion', 'manage_phi_keys', 'manage_recording'];
+  'manage_retention', 'request_data_deletion', 'approve_data_deletion', 'manage_phi_keys', 'manage_recording', 'dfx_review'];
 
 const SESSION_HOURS = 12;
 

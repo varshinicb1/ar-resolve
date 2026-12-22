@@ -22,6 +22,7 @@ import { authenticateCookie } from '../services/web-sessions.ts';
 import { log as sharedLog, errorFields, type Logger } from '../log.ts';
 import { clientIp, cors, credentialKey, Metrics, RateLimiter, requestIdFor, securityHeaders } from './hardening.ts';
 import { opsRoute } from './ops-endpoints.ts';
+import { DFX_USERS } from '../denyfix/samples.ts';
 
 // Deployment kind from AR_ENV (ADR 0090): synthetic (default) | staging | production.
 export const ENVIRONMENT = deploymentEnv();
@@ -42,7 +43,8 @@ const PRINCIPALS = new WeakMap<IncomingMessage, string>();
 // Feature modules register their routes through this surface (see server/http/modules.ts).
 export interface ModuleApi {
   db: Db;
-  route: (method: string, path: string, handler: Handler) => void;
+  /** opts.bodyLimitBytes raises the body limit for one route only (DenyFix uploads, ADR 0130). */
+  route: (method: string, path: string, handler: Handler, opts?: { bodyLimitBytes?: number }) => void;
   scoped: (ctx: Ctx) => Scope;
   header: (ctx: Ctx, k: string) => string | undefined;
   /** Deployment configuration (ADR 0090). */
@@ -98,11 +100,11 @@ export function createApp(db: Db, opts: { staticDir?: string; config?: Config; l
   const cfg = opts.config ?? loadConfig();
   const logger = opts.logger ?? sharedLog();
   const metrics = opts.metrics ?? new Metrics();
-  const routes: { method: string; path: string; pattern: RegExp; keys: string[]; handler: Handler }[] = [];
-  const route = (method: string, path: string, handler: Handler) => {
+  const routes: { method: string; path: string; pattern: RegExp; keys: string[]; handler: Handler; bodyLimitBytes?: number }[] = [];
+  const route = (method: string, path: string, handler: Handler, opts: { bodyLimitBytes?: number } = {}) => {
     const keys: string[] = [];
     const pattern = new RegExp('^' + path.replace(/:(\w+)/g, (_, k) => { keys.push(k); return '([^/]+)'; }) + '$');
-    routes.push({ method, path, pattern, keys, handler });
+    routes.push({ method, path, pattern, keys, handler, bodyLimitBytes: opts.bodyLimitBytes });
   };
   // Simulator and development-identity routes exist only in the synthetic environment (ADR 0090).
   const simRoute = (method: string, path: string, handler: Handler) => { if (cfg.synthetic) route(method, path, handler); };
@@ -128,7 +130,7 @@ export function createApp(db: Db, opts: { staticDir?: string; config?: Config; l
 
   // ---- public / development identity
   route('GET', '/api/health', () => ({ ok: true, environment: ENVIRONMENT, liveActions: 'disabled' }));
-  simRoute('GET', '/api/dev/users', () => cohort().users.map((u) => ({ userId: u.userId, displayName: u.displayName })));
+  simRoute('GET', '/api/dev/users', () => [...cohort().users, ...DFX_USERS].map((u) => ({ userId: u.userId, displayName: u.displayName })));
   simRoute('POST', '/api/dev/login', (ctx) => {
     if (ENVIRONMENT !== 'synthetic') throw notFound('Route');
     return { token: createSession(db, String(ctx.body?.userId ?? '')) };
@@ -270,7 +272,7 @@ export function createApp(db: Db, opts: { staticDir?: string; config?: Config; l
       const match = routes.map((r) => ({ r, m: req.method === r.method ? url.pathname.match(r.pattern) : null })).find((x) => x.m);
       if (!match) throw notFound('Route');
       routeLabel = match.r.path;
-      const raw = req.method === 'POST' || req.method === 'PUT' ? await readBody(req, cfg.http.bodyLimitBytes) : '';
+      const raw = req.method === 'POST' || req.method === 'PUT' ? await readBody(req, Math.max(cfg.http.bodyLimitBytes, match.r.bodyLimitBytes ?? 0)) : '';
       let body: unknown = null;
       const form = /^application\/x-www-form-urlencoded/i.test(String(req.headers['content-type'] ?? ''));
       if (raw && form) body = Object.fromEntries(new URLSearchParams(raw));
